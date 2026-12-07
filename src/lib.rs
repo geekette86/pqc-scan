@@ -4,4 +4,6 @@
 //! `main.rs` only wires the command line to it.
 
 pub mod certs;
+pub mod k8s;
+pub mod probe;
 pub mod risk;
