@@ -1,0 +1,25 @@
+[package]
+name = "pqc-scan"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "kubectl plugin: find quantum-vulnerable crypto in a live Kubernetes cluster"
+license = "Apache-2.0"
+repository = "https://github.com/geekette86/pqc-scan"
+keywords = ["kubernetes", "kubectl", "post-quantum", "cbom", "tls"]
+categories = ["command-line-utilities", "cryptography"]
+
+# kubectl finds plugins by file name: `kubectl-pqc_scan` is invoked as `kubectl pqc-scan`.
+[[bin]]
+name = "kubectl-pqc_scan"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+time = { version = "0.3", features = ["formatting", "macros"] }
+x509-parser = "0.18"
+
+
+[profile.release]
+strip = true
+lto = "thin"
