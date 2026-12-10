@@ -66,7 +66,8 @@ async fn main() -> ExitCode {
     match run(Args::parse()).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("error: {e:#}");
+            let message = format!("{e:#}").replace(|c: char| c.is_control(), "?");
+            eprintln!("error: {message}");
             ExitCode::FAILURE
         }
     }

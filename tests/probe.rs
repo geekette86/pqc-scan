@@ -1,9 +1,9 @@
 //! Probes real TLS servers started on localhost: one with post-quantum key exchange, one without.
 
-use std::io::Read;
+use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use pqc_scan::k8s::Endpoint;
 use pqc_scan::probe::{CLASSICAL_GROUPS, probe, probe_all};
@@ -15,9 +15,13 @@ const TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Starts a TLS server for `localhost` on a random port and returns that port.
 fn start_server(groups: Option<&[&'static dyn SupportedKxGroup]>) -> u16 {
-    let key = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
-    let cert = CertificateDer::from(key.cert.der().to_vec());
-    let private_key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key.signing_key.serialize_der()));
+    let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
+    let cert = rcgen::CertificateParams::new(vec!["localhost".into()])
+        .unwrap()
+        .self_signed(&key)
+        .unwrap();
+    let cert = CertificateDer::from(cert.der().to_vec());
+    let private_key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key.serialize_der()));
 
     let mut provider = aws_lc_rs::default_provider();
     if let Some(groups) = groups {
@@ -123,4 +127,31 @@ fn probe_all_keeps_input_order() {
         .map(|r| r.unwrap().pqc_ready)
         .collect();
     assert_eq!(ready, [false, true, false]);
+}
+
+#[test]
+fn a_server_trickling_bytes_cannot_stall_the_probe() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            std::thread::spawn(move || {
+                let mut stream = stream;
+                // A TLS record header announcing 16 KiB, then one byte every 100 ms: each read
+                // succeeds well within the timeout, but the record would take ~27 minutes.
+                let _ = stream.write_all(&[0x16, 0x03, 0x03, 0x40, 0x00]);
+                while stream.write_all(&[0]).is_ok() {
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+            });
+        }
+    });
+    let start = Instant::now();
+    let error = probe(&endpoint(port, &["127.0.0.1"]), Duration::from_secs(1)).unwrap_err();
+    assert!(
+        start.elapsed() < Duration::from_secs(4),
+        "took {:?}",
+        start.elapsed()
+    );
+    assert!(format!("{error:#}").contains("timed out"), "{error:#}");
 }

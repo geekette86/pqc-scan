@@ -189,10 +189,10 @@ pub fn assess(cert: &CertInfo, now: OffsetDateTime, expiry_warning: Duration) ->
     if cert.not_after < now {
         flag("expired".into());
     }
-    if let KeyAlgorithm::Rsa { bits } = cert.key {
-        if bits < 2048 {
-            flag("RSA < 2048".into());
-        }
+    if let KeyAlgorithm::Rsa { bits } = cert.key
+        && bits < 2048
+    {
+        flag("RSA < 2048".into());
     }
     if let Some(digest) = lookup(WEAK_SIGNATURE_OIDS, &cert.signature_oid) {
         flag(format!("{digest} signature"));

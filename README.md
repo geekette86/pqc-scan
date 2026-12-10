@@ -53,8 +53,11 @@ no public CA issues post-quantum (ML-DSA) certificates yet. So:
 ## Install
 
 ```bash
-cargo install --git https://github.com/geekette86/pqc-scan   # Rust 1.95+
+cargo install --locked --git https://github.com/geekette86/pqc-scan   # Rust 1.95+
 ```
+
+`--locked` builds with the dependency versions in `Cargo.lock`, the ones that were tested and
+audited.
 
 kubectl runs any `kubectl-*` binary on your `PATH`: the binary is `kubectl-pqc_scan`, invoked as
 `kubectl pqc-scan`. Plugins are supported by every kubectl since 1.12, and the scan only uses
@@ -75,12 +78,19 @@ kubectl pqc-scan --skip-secrets   # endpoints only, no access to Secrets needed
 ## Permissions and what it touches
 
 * **Read-only**: it only `list`s Secrets and Ingresses ([`deploy/rbac.yaml`](deploy/rbac.yaml)).
+  Bind that role to the people who run the scan, never to a ServiceAccount: a pod using it could
+  read every Secret in the cluster.
 * **Private keys**: RBAC cannot grant `tls.crt` without `tls.key`. The plugin filters on
   `type=kubernetes.io/tls` and never reads `tls.key`, but the permission still allows it. If that
   is not acceptable, use `--skip-secrets`.
 * **Network**: for each Ingress host it opens up to two TLS handshakes from where you run it. It
   tries the load-balancer address from the Ingress status first (with the host as SNI), then DNS.
   The certificate is not verified (private CAs are common); no application data is sent.
+  Hosts and load-balancer addresses come from the cluster, so on a shared cluster anyone who can
+  create an Ingress chooses where your machine connects (TLS handshake only, `--timeout` caps it).
+  Use `--skip-endpoints` if that matters.
+* **The CBOM file** lists internal host names, namespaces and certificate subjects. It holds no
+  secrets, but treat it as internal (it is git-ignored here).
 * **cert-manager**: linked through the `cert-manager.io/certificate-name` annotation on the Secret,
   so no CRD access is needed.
 

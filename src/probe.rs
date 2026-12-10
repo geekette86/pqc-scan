@@ -7,9 +7,10 @@
 //! The certificate is not verified: we measure the key exchange, not trust, and internal endpoints
 //! often use private CAs. Handshake signatures are still checked, and no application data is sent.
 
+use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
@@ -118,9 +119,11 @@ fn handshake(
         .with_no_client_auth();
 
     let mut conn = ClientConnection::new(Arc::new(config), server_name.clone())?;
-    let mut socket = TcpStream::connect_timeout(&address, timeout)?;
-    socket.set_read_timeout(Some(timeout))?;
-    socket.set_write_timeout(Some(timeout))?;
+    let socket = TcpStream::connect_timeout(&address, timeout)?;
+    let mut socket = DeadlineStream {
+        inner: socket,
+        deadline: Instant::now() + timeout,
+    };
     while conn.is_handshaking() {
         conn.complete_io(&mut socket).context("TLS handshake")?;
     }
@@ -149,6 +152,40 @@ fn handshake(
         pqc_ready: POST_QUANTUM_GROUPS.iter().any(|g| g.name() == group),
         certificate,
     })
+}
+
+/// A socket whose reads and writes fail once `deadline` passes, so a server that trickles bytes
+/// cannot keep a handshake (and the scan) alive forever.
+struct DeadlineStream {
+    inner: TcpStream,
+    deadline: Instant,
+}
+
+impl DeadlineStream {
+    fn remaining(&self) -> io::Result<Duration> {
+        self.deadline
+            .checked_duration_since(Instant::now())
+            .filter(|d| !d.is_zero())
+            .ok_or_else(|| io::Error::new(io::ErrorKind::TimedOut, "handshake timed out"))
+    }
+}
+
+impl Read for DeadlineStream {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.inner.set_read_timeout(Some(self.remaining()?))?;
+        self.inner.read(buf)
+    }
+}
+
+impl Write for DeadlineStream {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.inner.set_write_timeout(Some(self.remaining()?))?;
+        self.inner.write(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.inner.flush()
+    }
 }
 
 /// Accepts any certificate, but still verifies the handshake signatures made with it.

@@ -1,9 +1,10 @@
-# Read-only access for kubectl pqc-scan, cluster-wide (for -A).
-# For a single namespace, use a Role + RoleBinding with the same rules instead.
+# Read-only permissions for kubectl pqc-scan.
 #
-# Kubernetes RBAC cannot grant tls.crt without tls.key: "list secrets" also returns private keys.
-# pqc-scan never reads tls.key, but if your security policy forbids that permission, drop the
-# secrets rule and run with --skip-secrets.
+# WARNING: "list secrets" returns private keys too (RBAC cannot grant tls.crt without tls.key).
+# pqc-scan never reads tls.key, but whoever holds this role can. So:
+#   * bind it to the people who run the scan, not to a ServiceAccount that pods could mount;
+#   * prefer a namespaced Role + RoleBinding when you scan one namespace;
+#   * if reading Secrets is not acceptable, drop the first rule and run with --skip-secrets.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -15,22 +16,7 @@ rules:
   - apiGroups: ["networking.k8s.io"]
     resources: ["ingresses"]
     verbs: ["list"]
----
-apiVersion: v1
-kind: ServiceAccount
-metadata:
-  name: pqc-scan
-  namespace: default
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
-metadata:
-  name: pqc-scan-reader
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
-  name: pqc-scan-reader
-subjects:
-  - kind: ServiceAccount
-    name: pqc-scan
-    namespace: default
+# Example: grant it to one user for one namespace.
+#
+#   kubectl create rolebinding pqc-scan-reader --clusterrole=pqc-scan-reader \
+#     --user=alice@example.com --namespace=payments

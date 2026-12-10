@@ -124,6 +124,10 @@ fn section(
 
 /// Left-aligned columns separated by two spaces, like `kubectl get`.
 fn table(rows: Vec<Vec<String>>) -> String {
+    let rows: Vec<Vec<String>> = rows
+        .into_iter()
+        .map(|row| row.iter().map(|c| printable(c)).collect())
+        .collect();
     let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
     let widths: Vec<usize> = (0..columns)
         .map(|i| {
@@ -145,6 +149,14 @@ fn table(rows: Vec<Vec<String>>) -> String {
         out.push('\n');
     }
     out
+}
+
+/// Values come from the cluster: replace control characters so none can drive the terminal
+/// (ANSI escape sequences, carriage returns hiding a row...).
+fn printable(cell: &str) -> String {
+    cell.chars()
+        .map(|c| if c.is_control() { '?' } else { c })
+        .collect()
 }
 
 fn date(t: time::OffsetDateTime) -> String {
@@ -195,6 +207,18 @@ SCORE: 50% PQC-ready (1 of 2 reachable endpoints)
 "
         );
         assert_eq!(render(&report), expected);
+    }
+
+    #[test]
+    fn control_characters_cannot_reach_the_terminal() {
+        let report = ScanReport {
+            endpoints: vec![endpoint("evil\x1b[2J\rhost", Err("bad\nline"))],
+            ..Default::default()
+        };
+        let out = render(&report);
+        assert!(out.contains("evil?[2J?host"));
+        assert!(out.contains("ERROR (bad?line)"));
+        assert!(!out.contains('\x1b'));
     }
 
     #[test]
